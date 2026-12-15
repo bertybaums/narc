@@ -105,7 +105,7 @@
 {% for p in puzzles %}
 <div class="puzzle" data-statuses="{{ p.statuses | join(' ') }}" data-pid="{{ p.puzzle_id }}"
      data-title="{{ p.title | lower }}" data-creator="{{ p.creator or 'claude' }}"{% if tiny %} data-event="{{ p.event }}"{% endif %}>
-    <div class="puzzle-header" onclick="togglePuzzle('{{ p.puzzle_id }}')">
+    <div class="puzzle-header" onclick="togglePuzzle({{ p.puzzle_id | tojson | forceescape }})">
         {% if user %}
         <input type="checkbox" class="puzzle-select" data-pid="{{ p.puzzle_id }}"
                onclick="event.stopPropagation(); updateSelection()"
@@ -183,7 +183,7 @@
         {% endif %}
         {% if not tiny and p.variant_cells and (p.variant_cells | length > 1 or not p.original_results) %}
         <div class="mt-3">
-            <button class="btn btn-sm btn-outline-secondary" onclick="toggleVariants('{{ p.puzzle_id }}')">
+            <button class="btn btn-sm btn-outline-secondary" onclick="toggleVariants({{ p.puzzle_id | tojson | forceescape }})">
                 <span class="toggle" id="vtog-{{ p.puzzle_id }}">&#9654;</span>
                 Variant results ({{ p.variant_cells | length }} narrative &times; mask cells)
             </button>
@@ -237,7 +237,7 @@
         {% endif %}
         {% if p.keyword_lists %}
         <div class="mt-3">
-            <button class="btn btn-sm btn-outline-secondary" onclick="toggleKeywords('{{ p.puzzle_id }}')">
+            <button class="btn btn-sm btn-outline-secondary" onclick="toggleKeywords({{ p.puzzle_id | tojson | forceescape }})">
                 <span class="toggle" id="ktog-{{ p.puzzle_id }}">&#9654;</span>
                 Key terms used ({{ p.keyword_lists | length }} narrative{{ 's' if p.keyword_lists | length != 1 }})
             </button>

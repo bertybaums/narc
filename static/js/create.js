@@ -191,9 +191,9 @@ function buildSlots() {
         slot.innerHTML = `
             <div class="slot-label">Grid ${i + 1}</div>
             <div class="mb-1">
-                <input type="text" class="dim-input" value="${dimVal}" placeholder="WxH"
+                <input type="text" class="dim-input" value="${escAttr(dimVal)}" placeholder="WxH"
                        onchange="resizeSlotGrid(${i})">
-                <input type="text" class="label-input dim-input" value="${labelVal.replace(/"/g, '&quot;')}" placeholder="label"
+                <input type="text" class="label-input dim-input" value="${escAttr(labelVal)}" placeholder="label"
                        style="width:80px; margin-left:4px;">
             </div>
             <div class="grid-wrapper">
@@ -550,6 +550,11 @@ function clearAll() {
 
 let variantCount = 0;
 
+function escAttr(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g,
+        c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 function addVariantField(name, text) {
     const msg = document.getElementById('no-variants-msg');
     if (msg) msg.style.display = 'none';
@@ -561,11 +566,11 @@ function addVariantField(name, text) {
     div.innerHTML = `
         <div class="d-flex gap-2 mb-1">
             <input type="text" class="form-control form-control-sm variant-name"
-                   placeholder="Variant name (e.g. physics, mythology)" value="${name || ''}" style="width:200px;">
+                   placeholder="Variant name (e.g. physics, mythology)" value="${escAttr(name)}" style="width:200px;">
             <button class="btn btn-sm btn-outline-danger" onclick="this.closest('.variant-field').remove()">Remove</button>
         </div>
         <textarea class="form-control form-control-sm variant-text" rows="3"
-                  placeholder="Variant narrative...">${text || ''}</textarea>
+                  placeholder="Variant narrative...">${escAttr(text)}</textarea>
     `;
     container.appendChild(div);
 }
@@ -594,7 +599,7 @@ function addMaskVariantField(label, positions) {
     div.className = 'd-flex gap-2 mb-2 mask-variant-field';
     div.innerHTML = `
         <input type="text" class="form-control form-control-sm mask-variant-label"
-               placeholder="label e.g. mask-4" value="${label || ''}" style="width:160px;">
+               placeholder="label e.g. mask-4" value="${escAttr(label)}" style="width:160px;">
         <input type="text" class="form-control form-control-sm mask-variant-pos"
                placeholder="grids to hide e.g. 4 or 2,3" value="${posStr}" style="width:200px;">
         <button type="button" class="btn btn-sm btn-outline-danger"

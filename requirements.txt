@@ -1,6 +1,16 @@
-flask>=3.0
-pyyaml>=6.0
-Pillow>=10.0
-httpx>=0.27
-click>=8.0
-gunicorn>=22.0
+# Exact versions, so a rebuild cannot pull in a release nobody here has looked at.
+# These are the versions the production container ran on December 14, 2026.
+# To update: change a pin on purpose, rebuild, smoke-test, deploy.
+flask==3.1.3
+pyyaml==6.0.3
+Pillow==13.0.0
+httpx==0.28.1
+click==8.5.1
+gunicorn==26.2.0
+# Pulled in by the above; pinned for the same reason.
+Werkzeug==3.1.9
+Jinja2==3.1.6
+MarkupSafe==3.0.4
+itsdangerous==2.2.0
+httpcore==1.0.9
+h11==0.16.0

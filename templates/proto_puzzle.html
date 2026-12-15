@@ -34,7 +34,7 @@
                 <input class="form-check-input" type="checkbox" name="carry_trials" id="ct" checked>
                 <label class="form-check-label small" for="ct">carry finished trials over (then reclassify)</label>
             </div>
-            <div class="col-md-2"><button class="btn btn-sm btn-success w-100" onclick="return confirm('Write this prototype into narc.db as {{ default_target }}?');">Promote</button></div>
+            <div class="col-md-2"><button class="btn btn-sm btn-success w-100" onclick="return confirm({{ ('Write this prototype into narc.db as ' ~ default_target ~ '?') | tojson | forceescape }});">Promote</button></div>
             <div class="col-12 small text-muted">Saves the puzzle the way the Create page does (creator <code>nhm</code>, tags <code>source:nhm</code>, <code>nhm-grammar:…</code>, <code>nhm-type:…</code>, <code>nhm-phi:…</code>, <code>nhm-sym:…</code>), the story as the narrative, every ticked text as a narrative variant, the original mask variant and its pairs, an activity-log entry holding the full prototype JSON, and the export under <code>data/puzzles/</code>. Carried trials are keyed to the original mask and to each variant, so Inspect shows them after reclassification.</div>
         </form>
     </div>

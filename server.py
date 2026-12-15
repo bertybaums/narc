@@ -13,6 +13,7 @@ from pathlib import Path
 import click
 from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,
                    request, session, url_for)
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
@@ -25,6 +26,7 @@ from narrate import bp as narrate_bp
 from proto import bp as proto_bp
 from prompts import extract_keywords
 from ratelimit import mindrouter_bucket
+from guard import RateLimiter, valid_label, valid_puzzle_id
 
 app = Flask(__name__)
 DATA_DIR = Path(__file__).parent / "data" / "puzzles"
@@ -35,6 +37,47 @@ _secret = os.environ.get("NARC_SECRET_KEY", "dev-secret-change-in-prod")
 if _secret == "dev-secret-change-in-prod":
     print("WARNING: Using default secret key. Set NARC_SECRET_KEY in production.")
 app.secret_key = _secret
+
+# --- Hardening (December 14, 2026 security review) ---
+# Caddy on the VM is the only way in (compose binds the port to 127.0.0.1) and sets
+# X-Forwarded-For / X-Forwarded-Proto. Trust exactly that one hop, so request.remote_addr is
+# the visitor (rate limits) and request.is_secure is true over HTTPS (Secure cookies).
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+# Session cookie: HTTPS only (the dev server turns this off in __main__), no cross-site sends.
+app.config["SESSION_COOKIE_SECURE"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+# No request body over 2 MB (the largest real payload, an 8-grid puzzle, is a few KB).
+app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
+MIN_PASSWORD_LENGTH = 12
+
+# Per-IP limits (per worker; see guard.py). Generous enough for a workshop room behind one
+# campus address, tight enough that nobody fills the disk or guesses passwords at speed.
+_LOGIN_IP_LIMIT = RateLimiter(20, 15 * 60)       # failed logins per address
+_LOGIN_USER_LIMIT = RateLimiter(10, 15 * 60)     # failed logins per username
+_SUBMIT_LIMIT = RateLimiter(60, 3600)            # visitor puzzle / variant submissions
+_SOLVE_LIMIT = RateLimiter(3000, 3600)           # solve attempts + variant views
+_EVENTS_LIMIT = RateLimiter(6000, 3600)          # solve-event batches
+_SMALL_BODY = 256 * 1024                         # cap for the anonymous logging endpoints
+_MAX_EVENTS_PER_BATCH = 1000
+
+
+def _too_many(limiter, small_body=False):
+    """Shared guard for anonymous write endpoints: a 413/429 response, or None to go on."""
+    if small_body and (request.content_length or 0) > _SMALL_BODY:
+        return jsonify({"error": "Request too large"}), 413
+    if limiter.hit(request.remote_addr or "?"):
+        return jsonify({"error": "Too many requests. Please try again later."}), 429
+    return None
+
+
+@app.after_request
+def _security_headers(resp):
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if request.is_secure:
+        resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return resp
 
 # Narrate tab (/narrate): participants write narratives for a model; own DB.
 app.register_blueprint(narrate_bp)
@@ -847,15 +890,25 @@ def login():
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
+        ip = request.remote_addr or "?"
+        ukey = username.lower()
+        if _LOGIN_IP_LIMIT.blocked(ip) or _LOGIN_USER_LIMIT.blocked(ukey):
+            flash("Too many failed sign-in attempts. Please wait 15 minutes and try again.",
+                  "danger")
+            return render_template("login.html"), 429
         conn = get_conn()
         user = db.get_user_by_username(conn, username)
         conn.close()
         if user and check_password_hash(user["password_hash"], password):
+            _LOGIN_USER_LIMIT.reset(ukey)
+            session.clear()
             session["user_id"] = user["user_id"]
             flash(f"Welcome, {username}.", "success")
             if user["role"] == "collaborator":
                 return redirect(url_for("inspect"))
             return redirect(url_for("admin_dashboard"))
+        _LOGIN_IP_LIMIT.hit(ip)
+        _LOGIN_USER_LIMIT.hit(ukey)
         flash("Invalid username or password.", "danger")
     return render_template("login.html")
 
@@ -943,7 +996,6 @@ def create():
     edit_id = request.args.get("edit")
     revise_id = request.args.get("revise")
     puzzle = None
-    puzzle_json = "null"
     revise_mode = False
     original_creator = None
     if edit_id or revise_id:
@@ -958,9 +1010,8 @@ def create():
             if revise_id:
                 revise_mode = True
                 puzzle["puzzle_id"] = puzzle["puzzle_id"] + "_rev"
-            puzzle_json = json.dumps(puzzle)
         conn.close()
-    return render_template("create.html", puzzle=puzzle, puzzle_json=puzzle_json,
+    return render_template("create.html", puzzle=puzzle,
                            revise_mode=revise_mode,
                            original_creator=original_creator)
 
@@ -992,8 +1043,7 @@ def solve(puzzle_id):
             puzzle["active_mask_id"] = active_mask_id
             break
     conn.close()
-    return render_template("solve.html", puzzle=puzzle,
-                           puzzle_json=json.dumps(puzzle))
+    return render_template("solve.html", puzzle=puzzle)
 
 
 # --- API ---
@@ -1040,12 +1090,27 @@ def api_get_puzzle(puzzle_id):
     return jsonify(db.puzzle_to_json(row))
 
 
+VARIANT_NAME_RULE = ("Variant names and mask labels may use only letters, digits, spaces "
+                     "and . , _ - (up to 64 characters).")
+PUZZLE_ID_RULE = ("Puzzle ID may use only letters, digits, spaces, '_' and '-' "
+                  "(up to 64 characters, starting with a letter or digit).")
+
+
+def _export_path(puzzle_id):
+    """data/puzzles/<id>.json, or None if the id could point anywhere else."""
+    if not valid_puzzle_id(puzzle_id):
+        return None
+    return DATA_DIR / f"{puzzle_id}.json"
+
+
 def _save_puzzle_from_data(conn, data):
     """Save a puzzle directly to the database. Used by admin saves and approvals."""
     puzzle_id = data.get("puzzle_id")
     title = data.get("title")
     narrative = data.get("narrative")
     sequence = data.get("sequence")
+    if not valid_puzzle_id(puzzle_id):
+        raise ValueError(PUZZLE_ID_RULE)
 
     masked_positions_json, answer_grids_json = normalize_puzzle_input(data)
 
@@ -1075,6 +1140,9 @@ def _save_puzzle_from_data(conn, data):
     db.upsert_variant(conn, puzzle_id, "original", narrative)
 
     for v in data.get("variants", []):
+        if v.get("variant") and not valid_label(v["variant"]):
+            raise ValueError(VARIANT_NAME_RULE)
+    for v in data.get("variants", []):
         if v.get("variant") and v.get("narrative"):
             db.upsert_variant(conn, puzzle_id, v["variant"], v["narrative"],
                               source_domain=v.get("source_domain") or v.get("variant"))
@@ -1094,6 +1162,8 @@ def _save_puzzle_from_data(conn, data):
         mpos = mv.get("masked_positions")
         if not label or label == "original" or not isinstance(mpos, list) or not mpos:
             continue
+        if not valid_label(label):
+            raise ValueError(VARIANT_NAME_RULE)
         mpos = sorted({p for p in mpos if isinstance(p, int) and 0 <= p < seq_len})
         if not mpos:
             continue
@@ -1102,8 +1172,7 @@ def _save_puzzle_from_data(conn, data):
             db.set_variant_pair(conn, puzzle_id, v["variant_id"], mvid, enabled=1)
 
     # Export JSON
-    export_path = DATA_DIR / f"{puzzle_id}.json"
-    export_path.write_text(json.dumps(data, indent=2))
+    _export_path(puzzle_id).write_text(json.dumps(data, indent=2))
 
     return puzzle_id
 
@@ -1124,6 +1193,12 @@ def api_create_puzzle():
     if not all([puzzle_id, title, narrative, sequence,
                 masked_positions_json, answer_grids_json]):
         return jsonify({"error": "Missing required fields"}), 400
+    if not valid_puzzle_id(puzzle_id):
+        return jsonify({"error": PUZZLE_ID_RULE}), 400
+    if not isinstance(data.get("variants", []), list) or any(
+            not isinstance(v, dict) or (v.get("variant") and not valid_label(v["variant"]))
+            for v in data.get("variants", [])):
+        return jsonify({"error": VARIANT_NAME_RULE}), 400
 
     geom_err = validate_puzzle_geometry(
         sequence, json.loads(masked_positions_json), json.loads(answer_grids_json)
@@ -1132,6 +1207,10 @@ def api_create_puzzle():
         return jsonify({"error": geom_err}), 400
 
     user = current_user()
+    if not (user and user["role"] in ("owner", "reviewer")):
+        limited = _too_many(_SUBMIT_LIMIT)
+        if limited:
+            return limited
 
     # is_new defaults to true (safer fail-closed). When set explicitly false the
     # caller is editing an existing puzzle and an overwrite is intentional.
@@ -1173,8 +1252,14 @@ def api_add_variant(puzzle_id):
     data = request.get_json()
     if not data or not data.get("variant") or not data.get("narrative"):
         return jsonify({"error": "Missing variant name or narrative"}), 400
+    if not valid_label(data["variant"]):
+        return jsonify({"error": VARIANT_NAME_RULE}), 400
 
     user = current_user()
+    if not (user and user["role"] in ("owner", "reviewer")):
+        limited = _too_many(_SUBMIT_LIMIT)
+        if limited:
+            return limited
 
     if user and user["role"] in ("owner", "reviewer"):
         conn = get_conn()
@@ -1225,6 +1310,8 @@ def api_add_mask(puzzle_id):
     positions = data.get("masked_positions")
     if not label:
         return jsonify({"error": "Missing mask label"}), 400
+    if not valid_label(label):
+        return jsonify({"error": VARIANT_NAME_RULE}), 400
     if not isinstance(positions, list) or not positions:
         return jsonify({"error": "masked_positions must be a non-empty list"}), 400
 
@@ -1375,8 +1462,8 @@ def api_delete_puzzle(puzzle_id):
     db.log_activity(conn, user["user_id"], "delete_puzzle", "puzzle",
                     puzzle_id, f"Deleted puzzle '{puzzle_id}'", snapshot_json=snapshot)
     conn.close()
-    export_path = DATA_DIR / f"{puzzle_id}.json"
-    if export_path.exists():
+    export_path = _export_path(puzzle_id)
+    if export_path and export_path.exists():
         export_path.unlink()
     return jsonify({"status": "ok"})
 
@@ -1496,6 +1583,10 @@ def api_approve_submission(sid):
         detail = detail_prefix + f"Approved puzzle '{payload.get('title', payload.get('puzzle_id'))}'"
     elif sub["submission_type"] == "variant":
         pid = payload.get("puzzle_id") or sub["target_puzzle_id"]
+        if not valid_label(payload.get("variant")) or not db.get_puzzle(conn, pid):
+            conn.close()
+            return jsonify({"error": "Cannot approve: " + VARIANT_NAME_RULE
+                            + " The target puzzle must exist."}), 400
         db.upsert_variant(conn, pid, payload["variant"], payload["narrative"],
                           source_domain=payload.get("source_domain") or payload.get("variant"))
         detail = f"Approved variant '{payload['variant']}' for {pid}"
@@ -1557,8 +1648,8 @@ def api_reverse_submission(sid):
                 row = db.get_puzzle(conn, puzzle_id)
                 snapshot = json.dumps(db.puzzle_to_json(row)) if row else None
                 db.delete_puzzle(conn, puzzle_id)
-                export_path = DATA_DIR / f"{puzzle_id}.json"
-                if export_path.exists():
+                export_path = _export_path(puzzle_id)
+                if export_path and export_path.exists():
                     export_path.unlink()
         elif sub["submission_type"] == "variant":
             pid = payload.get("puzzle_id") or sub["target_puzzle_id"]
@@ -1583,6 +1674,8 @@ def api_create_user():
     data = request.get_json()
     if not data or not data.get("username") or not data.get("password"):
         return jsonify({"error": "Username and password required"}), 400
+    if len(data["password"]) < MIN_PASSWORD_LENGTH:
+        return jsonify({"error": f"Password must be at least {MIN_PASSWORD_LENGTH} characters"}), 400
     role = data.get("role", "reviewer")
     if role not in ("reviewer", "collaborator"):
         return jsonify({"error": "Role must be 'reviewer' or 'collaborator'"}), 400
@@ -1653,6 +1746,8 @@ def api_change_password():
     data = request.get_json()
     if not data or not data.get("current_password") or not data.get("new_password"):
         return jsonify({"error": "Current and new password required"}), 400
+    if len(data["new_password"]) < MIN_PASSWORD_LENGTH:
+        return jsonify({"error": f"New password must be at least {MIN_PASSWORD_LENGTH} characters"}), 400
     user = current_user()
     conn = get_conn()
     row = db.get_user_by_id(conn, user["user_id"])
@@ -2214,6 +2309,9 @@ def api_vote():
 
     if not puzzle_id or not voter_id or value not in (1, -1, 0):
         return jsonify({"error": "Invalid data"}), 400
+    if not (isinstance(puzzle_id, str) and isinstance(voter_id, str)
+            and len(puzzle_id) <= 64 and len(voter_id) <= 64):
+        return jsonify({"error": "Invalid data"}), 400
 
     ip = request.remote_addr
     conn = get_conn()
@@ -2232,15 +2330,21 @@ def api_vote():
     conn.close()
 
     resp = jsonify({"status": "ok", "up": counts["up"], "down": counts["down"]})
-    resp.set_cookie('narc_voter_id', voter_id, max_age=365*24*3600, samesite='Lax')
+    resp.set_cookie('narc_voter_id', voter_id, max_age=365*24*3600, samesite='Lax',
+                    secure=request.is_secure)
     return resp
 
 
 @app.route("/api/variant-view", methods=["POST"])
 def api_variant_view():
+    limited = _too_many(_SOLVE_LIMIT, small_body=True)
+    if limited:
+        return limited
     data = request.get_json()
     if not data:
         return jsonify({"error": "No data"}), 400
+    if not all(isinstance(data.get(k), str) for k in ("session_id", "puzzle_id", "variant")):
+        return jsonify({"error": "Invalid data"}), 400
     conn = get_conn()
     db.insert_variant_view(conn, data["session_id"], data["puzzle_id"], data["variant"])
     conn.close()
@@ -2249,9 +2353,14 @@ def api_variant_view():
 
 @app.route("/api/solve", methods=["POST"])
 def api_solve_attempt():
+    limited = _too_many(_SOLVE_LIMIT, small_body=True)
+    if limited:
+        return limited
     data = request.get_json()
     if not data:
         return jsonify({"error": "No data"}), 400
+    if not all(k in data for k in ("puzzle_id", "session_id", "phase")):
+        return jsonify({"error": "Invalid data"}), 400
 
     submitted = data.get("submitted_grids")
     conn = get_conn()
@@ -2274,6 +2383,9 @@ def api_solve_attempt():
 
 @app.route("/api/solve-events", methods=["POST"])
 def api_solve_events():
+    limited = _too_many(_EVENTS_LIMIT, small_body=True)
+    if limited:
+        return limited
     data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "No data"}), 400
@@ -2282,8 +2394,9 @@ def api_solve_events():
     events = data.get("events") or []
     if not session_id or not puzzle_id:
         return jsonify({"error": "Missing session_id or puzzle_id"}), 400
-    if not isinstance(events, list):
-        return jsonify({"error": "events must be a list"}), 400
+    if not isinstance(events, list) or len(events) > _MAX_EVENTS_PER_BATCH:
+        return jsonify({"error": "events must be a list of at most "
+                                 f"{_MAX_EVENTS_PER_BATCH} items"}), 400
     conn = get_conn()
     n = db.insert_solve_events(conn, session_id, puzzle_id, events)
     conn.close()
@@ -2312,5 +2425,6 @@ if __name__ == "__main__":
     # debug=True runs this block in the reloader's parent and child; recover in the child only.
     if os.environ.get("WERKZEUG_RUN_MAIN") == "true":
         _recover_review_jobs()
+    app.config["SESSION_COOKIE_SECURE"] = False  # local dev runs over plain http
     print("NARC server starting on http://localhost:8000")
     app.run(debug=True, port=8000)

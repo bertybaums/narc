@@ -190,7 +190,7 @@
                         <td>
                             <select class="form-select form-select-sm" style="width:160px;"
                                     id="creator-{{ p.puzzle_id }}"
-                                    onchange="updateCreator('{{ p.puzzle_id }}')">
+                                    onchange="updateCreator({{ p.puzzle_id | tojson | forceescape }})">
                                 <option value="human" {{ 'selected' if p.creator == 'human' }}>Hum-generated</option>
                                 <option value="claude" {{ 'selected' if p.creator == 'claude' }}>AI-generated</option>
                                 <option value="colab" {{ 'selected' if p.creator == 'colab' }}>AI-Hum-Colab</option>
@@ -321,7 +321,7 @@
                 <small class="text-muted me-3">{{ u.created_at }}</small>
                 {% if u.role != 'owner' %}
                 <button class="btn btn-sm btn-outline-danger"
-                        onclick="deleteUser({{ u.user_id }}, '{{ u.username }}')">Delete</button>
+                        onclick="deleteUser({{ u.user_id }}, {{ u.username | tojson | forceescape }})">Delete</button>
                 {% endif %}
             </div>
         </div>
@@ -517,7 +517,7 @@ function cellForState(puzzleId, m, state) {
         return `<button class="btn btn-sm btn-outline-secondary" title="Rerun ${m}"
                 onclick="rerunReview('${puzzleId}', '${m}')">✓ rerun</button>`;
     return `<button class="btn btn-sm btn-primary" title="Run ${m}"
-            onclick="runReview('${puzzleId}', '${m}', false)">run</button>`;
+            onclick="runReview(${jsArg(puzzleId)}, ${jsArg(m)}, false)">run</button>`;
 }
 
 function renderUntested(list) {
@@ -530,9 +530,9 @@ function renderUntested(list) {
         const allRunning = p.models.some(ms => ms.state === 'queued' || ms.state === 'running');
         const action = allRunning
           ? '<span class="badge bg-info">running</span>'
-          : `<button class="btn btn-sm btn-primary" onclick="runReview('${p.puzzle_id}')">Run all ${airunModels.length}</button>`;
+          : `<button class="btn btn-sm btn-primary" onclick="runReview(${jsArg(p.puzzle_id)})">Run all ${airunModels.length}</button>`;
         return `<tr>
-            <td><a href="/solve/${p.puzzle_id}">${p.puzzle_id}</a></td>
+            <td><a href="/solve/${encodeURIComponent(p.puzzle_id)}">${escapeHtml(p.puzzle_id)}</a></td>
             <td>${escapeHtml(p.title)}</td>
             <td class="small text-muted">${p.created_at || ''}</td>
             <td>${action}</td>
@@ -554,10 +554,10 @@ function renderCoverage(list) {
         const cells = p.models.map(ms => `<td>${cellForState(p.puzzle_id, ms.model, ms.state)}</td>`).join('');
         const missing = p.models.filter(ms => ms.state === 'missing').map(ms => ms.model);
         const runMissing = missing.length
-            ? `<button class="btn btn-sm btn-outline-primary" onclick="runMissing('${p.puzzle_id}', ${JSON.stringify(missing).replace(/"/g,'&quot;')})">Run missing (${missing.length})</button>`
+            ? `<button class="btn btn-sm btn-outline-primary" onclick="runMissing(${jsArg(p.puzzle_id)}, ${jsArg(missing)})">Run missing (${missing.length})</button>`
             : '';
         return `<tr>
-            <td><a href="/solve/${p.puzzle_id}">${p.puzzle_id}</a></td>
+            <td><a href="/solve/${encodeURIComponent(p.puzzle_id)}">${escapeHtml(p.puzzle_id)}</a></td>
             <td class="small">${escapeHtml(p.title)}</td>
             ${cells}
             <td>${runMissing}</td>
@@ -575,11 +575,11 @@ function renderReady(list) {
         return;
     }
     const rows = list.map(p => `<tr>
-            <td><a href="/solve/${p.puzzle_id}">${p.puzzle_id}</a></td>
+            <td><a href="/solve/${encodeURIComponent(p.puzzle_id)}">${escapeHtml(p.puzzle_id)}</a></td>
             <td class="small">${escapeHtml(p.title)}</td>
             <td class="small">${p.solved_by} model${p.solved_by === 1 ? '' : 's'}</td>
             <td class="small text-muted">${p.created_at || ''}</td>
-            <td><button class="btn btn-sm btn-success" onclick="publishPuzzle('${p.puzzle_id}')">Make active</button></td>
+            <td><button class="btn btn-sm btn-success" onclick="publishPuzzle(${jsArg(p.puzzle_id)})">Make active</button></td>
         </tr>`).join('');
     el.innerHTML = `<table class="table table-sm align-middle"><thead><tr>
         <th>ID</th><th>Title</th><th title="Models with a correct answer in grids_only or both">Solved by</th>
@@ -608,10 +608,10 @@ function renderComplete() {
         const cells = p.models.map(ms => `<td>${cellForState(p.puzzle_id, ms.model, ms.state)}</td>`).join('');
         const draft = p.status === 'draft' ? ' <span class="badge bg-secondary">draft</span>' : '';
         return `<tr>
-            <td><a href="/solve/${p.puzzle_id}">${p.puzzle_id}</a></td>
+            <td><a href="/solve/${encodeURIComponent(p.puzzle_id)}">${escapeHtml(p.puzzle_id)}</a></td>
             <td class="small">${escapeHtml(p.title)}${draft}</td>
             ${cells}
-            <td><button class="btn btn-sm btn-outline-secondary" onclick="rerunReview('${p.puzzle_id}')">Rerun all</button></td>
+            <td><button class="btn btn-sm btn-outline-secondary" onclick="rerunReview(${jsArg(p.puzzle_id)})">Rerun all</button></td>
         </tr>`;
     }).join('');
     const more = matches.length > shown.length
@@ -645,7 +645,7 @@ function rerunReview(puzzleId, model) {
 
 async function runMissing(puzzleId, models) {
     for (const m of models) {
-        await fetch(`/api/admin/puzzles/${puzzleId}/run-review`, {
+        await fetch(`/api/admin/puzzles/${encodeURIComponent(puzzleId)}/run-review`, {
             method:'POST', headers:{'Content-Type':'application/json'},
             body: JSON.stringify({model: m})
         });
@@ -667,8 +667,8 @@ function renderJobs(jobs) {
         const newest = !seen.has(key);
         seen.add(key);
         const retry = j.status === 'failed' && newest
-            ? ` <button class="btn btn-sm btn-outline-warning py-0" title="Run ${j.model_name} again; finished trials are kept"
-                onclick="runReview('${j.puzzle_id}', '${j.model_name}', false)">retry</button>`
+            ? ` <button class="btn btn-sm btn-outline-warning py-0" title="Run ${escapeHtml(j.model_name)} again; finished trials are kept"
+                onclick="runReview(${jsArg(j.puzzle_id)}, ${jsArg(j.model_name)}, false)">retry</button>`
             : '';
         const errCell = j.error ? `<br><small class="text-danger">${escapeHtml(j.error)}</small>` : '';
         let result = '<span class="text-muted">—</span>';
@@ -683,7 +683,7 @@ function renderJobs(jobs) {
         }
         return `<tr>
             <td>${j.job_id}</td>
-            <td><a href="/solve/${j.puzzle_id}">${j.puzzle_id}</a></td>
+            <td><a href="/solve/${encodeURIComponent(j.puzzle_id)}">${escapeHtml(j.puzzle_id)}</a></td>
             <td class="small">${escapeHtml(j.title || '')}</td>
             <td class="small">${shortModel(j.model_name)}</td>
             <td><span class="badge bg-${badge}">${j.status}</span>${retry}${errCell}</td>
@@ -701,7 +701,7 @@ async function runReview(puzzleId, model, rerun) {
     const body = {};
     if (model) body.model = model;
     if (rerun) body.rerun = true;
-    const r = await fetch(`/api/admin/puzzles/${puzzleId}/run-review`, {
+    const r = await fetch(`/api/admin/puzzles/${encodeURIComponent(puzzleId)}/run-review`, {
         method:'POST',
         headers:{'Content-Type':'application/json'},
         body: JSON.stringify(body)
@@ -711,8 +711,13 @@ async function runReview(puzzleId, model, rerun) {
     loadReviewJobs();
 }
 
+// A value as a JavaScript literal that is safe inside a double-quoted HTML attribute.
+function jsArg(v) {
+    return escapeHtml(JSON.stringify(v));
+}
+
 function escapeHtml(s) {
-    return (s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 </script>
 {% endblock %}

@@ -164,7 +164,7 @@
 {% if highlights %}
 <div class="highlights">
     {% for h in highlights %}
-    <div class="highlight-card" onclick="showHighlight('{{ h.puzzle_id }}')">
+    <div class="highlight-card" onclick="showHighlight({{ h.puzzle_id | tojson | forceescape }})">
         <div class="hl-title">{{ h.title }}</div>
         <div class="hl-pid">{{ h.puzzle_id }}</div>
         <div class="hl-stat">NARC on {{ h.narc_count }}/{{ h.results | length }} models</div>
@@ -209,7 +209,7 @@
 {% if highlights %}
 <div class="highlights">
     {% for h in highlights %}
-    <div class="highlight-card" onclick="showHighlight('{{ h.puzzle_id }}')">
+    <div class="highlight-card" onclick="showHighlight({{ h.puzzle_id | tojson | forceescape }})">
         <div class="hl-title">{{ h.title }}</div>
         <div class="hl-pid">{{ h.puzzle_id }}</div>
         <div class="hl-stat">Narrative lift: {{ '%+.3f' | format(h.avg_lift) }} &tau;</div>
@@ -240,7 +240,7 @@
 {% for p in puzzles %}
 <div class="puzzle" data-pid="{{ p.puzzle_id }}" data-title="{{ p.title | lower }}"
      data-creator="{{ p.creator or 'claude' }}" data-statuses="">
-    <div class="puzzle-header" onclick="togglePuzzle('{{ p.puzzle_id }}')">
+    <div class="puzzle-header" onclick="togglePuzzle({{ p.puzzle_id | tojson | forceescape }})">
         {% if user %}
         <input type="checkbox" class="puzzle-select" data-pid="{{ p.puzzle_id }}"
                onclick="event.stopPropagation(); updateSelection()"
@@ -326,7 +326,7 @@
 {% if highlights %}
 <div class="highlights">
     {% for h in highlights %}
-    <div class="highlight-card" onclick="showStanceHighlight('{{ h.name }}')">
+    <div class="highlight-card" onclick="showStanceHighlight({{ h.name | tojson | forceescape }})">
         <div class="hl-title">{{ h.name }}</div>
         <div class="hl-stat">
             {% for stance in ['intentional', 'design', 'physical', 'moral'] %}
@@ -385,7 +385,7 @@
         {% if user %}
         <div class="mb-2"><a class="text-info" style="font-size:0.8em;"
             href="javascript:void(0)"
-            onclick="downloadIds('{{ group_pids }}'.split(','), 'narc_group_{{ g.name | replace(' ', '_') }}')">
+            onclick="downloadIds({{ group_pids | tojson | forceescape }}.split(','), {{ ('narc_group_' ~ (g.name | replace(' ', '_'))) | tojson | forceescape }})">
             Download this group (JSON, all stances)</a></div>
         {% endif %}
 
@@ -449,7 +449,7 @@
 {% if highlights %}
 <div class="highlights">
     {% for h in highlights %}
-    <div class="highlight-card" onclick="showHighlight('{{ h.puzzle_id }}')">
+    <div class="highlight-card" onclick="showHighlight({{ h.puzzle_id | tojson | forceescape }})">
         <div class="hl-title">{{ h.title }}</div>
         <div class="hl-pid">{{ h.puzzle_id }}</div>
         <div class="hl-stat">Narrative lift: {{ '%+.1f' | format(h.avg_ooo_lift) }}pp accuracy</div>
@@ -480,7 +480,7 @@
 {% for p in ooo_puzzles %}
 <div class="puzzle" data-pid="{{ p.puzzle_id }}" data-title="{{ p.title | lower }}"
      data-creator="{{ p.creator or 'claude' }}" data-statuses="">
-    <div class="puzzle-header" onclick="togglePuzzle('{{ p.puzzle_id }}')">
+    <div class="puzzle-header" onclick="togglePuzzle({{ p.puzzle_id | tojson | forceescape }})">
         {% if user %}
         <input type="checkbox" class="puzzle-select" data-pid="{{ p.puzzle_id }}"
                onclick="event.stopPropagation(); updateSelection()"

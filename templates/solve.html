@@ -198,7 +198,7 @@ async function updateTags() {
 
 {% block scripts %}
 <script>
-const PUZZLE = {{ puzzle_json | safe }};
+const PUZZLE = {{ puzzle | tojson }};
 const SESSION_ID = crypto.randomUUID();
 let startTime = Date.now();
 

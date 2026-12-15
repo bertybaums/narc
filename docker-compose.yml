@@ -9,7 +9,8 @@ services:
   narc:
     build: .
     ports:
-      - "8100:8000"
+      # Localhost only: Caddy on the VM is the single way in (TLS, forwarded headers).
+      - "127.0.0.1:8100:8000"
     volumes:
       - ./narc.db:/app/narc.db
       - ./data:/app/data

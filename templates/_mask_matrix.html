@@ -21,27 +21,29 @@
     </div>
 </div>
 <script>
-const MX_PID = "{{ puzzle.puzzle_id }}";
+const MX_PID = {{ puzzle.puzzle_id | tojson }};
+const mxEsc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MX_URL = `/api/puzzles/${encodeURIComponent(MX_PID)}`;
 const MX_NGRIDS = {{ puzzle.sequence | length }};
 function mxMsg(cls, text) {
     const m = document.getElementById('matrix-msg');
     m.className = 'small mt-1 ' + cls; m.textContent = text;
 }
 async function loadMatrix() {
-    const d = await (await fetch(`/api/puzzles/${MX_PID}/matrix`)).json();
+    const d = await (await fetch(`${MX_URL}/matrix`)).json();
     document.getElementById('mask-list').innerHTML = d.masks.map(m => {
         const pos = m.masked_positions.map(p => '#' + (p + 1)).join(', ');
         const del = m.label === 'original' ? ''
             : ` <a href="#" class="text-danger text-decoration-none" onclick="delMask(${m.mask_variant_id});return false">&times;</a>`;
-        return `<span class="badge bg-light text-dark border me-1">${m.label}: ${pos}${del}</span>`;
+        return `<span class="badge bg-light text-dark border me-1">${mxEsc(m.label)}: ${pos}${del}</span>`;
     }).join('');
     const wrap = document.getElementById('matrix-wrap');
     if (!d.narratives.length || !d.masks.length) { wrap.innerHTML = '<span class="text-muted small">Add a narrative variant and a mask variant to build the matrix.</span>'; return; }
     let h = '<table class="table table-sm table-bordered mb-0"><thead><tr><th class="small text-muted">narrative \\ mask</th>';
-    for (const m of d.masks) h += `<th class="small text-center">${m.label}</th>`;
+    for (const m of d.masks) h += `<th class="small text-center">${mxEsc(m.label)}</th>`;
     h += '</tr></thead><tbody>';
     for (const v of d.narratives) {
-        h += `<tr><td class="small">${v.variant}</td>`;
+        h += `<tr><td class="small">${mxEsc(v.variant)}</td>`;
         for (const m of d.masks) {
             const on = d.enabled[v.variant_id + ':' + m.mask_variant_id] ? 'checked' : '';
             h += `<td class="text-center"><input type="checkbox" ${on} onchange="toggleCell(${v.variant_id},${m.mask_variant_id},this.checked)"></td>`;
@@ -56,7 +58,7 @@ async function addMask() {
         .split(',').map(s => parseInt(s.trim(), 10) - 1).filter(n => !isNaN(n));
     if (!label || !positions.length) { mxMsg('text-danger', 'Need a label and grid numbers.'); return; }
     if (positions.some(p => p < 0 || p >= MX_NGRIDS)) { mxMsg('text-danger', `Grid numbers must be 1..${MX_NGRIDS}.`); return; }
-    const r = await fetch(`/api/puzzles/${MX_PID}/masks`, {
+    const r = await fetch(`${MX_URL}/masks`, {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({label, masked_positions: positions})
     });
@@ -65,13 +67,13 @@ async function addMask() {
     else mxMsg('text-danger', d.error || `Failed (HTTP ${r.status}).`);
 }
 async function delMask(id) {
-    const r = await fetch(`/api/puzzles/${MX_PID}/masks/${id}`, {method: 'DELETE'});
+    const r = await fetch(`${MX_URL}/masks/${id}`, {method: 'DELETE'});
     const d = await r.json().catch(() => ({}));
     if (r.ok) { mxMsg('text-success', 'Deleted.'); loadMatrix(); }
     else mxMsg('text-danger', d.error || `Failed (HTTP ${r.status}).`);
 }
 async function toggleCell(vid, mvid, enabled) {
-    const r = await fetch(`/api/puzzles/${MX_PID}/matrix`, {
+    const r = await fetch(`${MX_URL}/matrix`, {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({variant_id: vid, mask_variant_id: mvid, enabled})
     });
