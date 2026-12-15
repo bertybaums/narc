@@ -4,5 +4,5 @@
 set -e
 
 echo "Deploying NARC..."
-ssh devops@bbaum.insight.uidaho.edu "cd ~/narc && git pull && docker compose up -d --build && docker builder prune -f >/dev/null && sleep 5 && docker compose ps --format '{{.Name}} {{.Status}}' && df -h / | tail -1"
+ssh devops@bbaum.insight.uidaho.edu "cd ~/narc && git pull && docker compose up -d --build && docker builder prune -af >/dev/null && docker image prune -f >/dev/null && sleep 5 && docker compose ps --format '{{.Name}} {{.Status}}' && df -h / | tail -1"
 echo "Done. Site: https://narc.insight.uidaho.edu  (check the container says 'Up N seconds', not hours: a full disk leaves the old one running)"

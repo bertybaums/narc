@@ -4,12 +4,22 @@ __pycache__
 .claude
 docs/
 abt-resources/
-*.db
-*.db.*
+# Databases and their snapshots at ANY depth. A bare `*.db.*` matches only the project root:
+# until December 14, 2026 three snapshots in data/ (2.4 GB) were baked into every image.
+**/*.db
+**/*.db-*
+**/*.db.*
 narc_dump.sql
 narc_recover.sql
 .env
+.env*
 logs/
 narrate_data/
 # DB snapshots (bind-mounted at runtime via ./data; 4 GB baked into every image before Sep 29, 2026)
 data/backups/
+# Run-time data: bind-mounted from the VM (see docker-compose.yml), never needed in the image
+proto_data/
+data/backfill_logs/
+data/narc_tiny/
+data/*.jsonl
+ooo_trials.json
